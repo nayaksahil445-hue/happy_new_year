@@ -4,9 +4,12 @@ import {
   buildShareUrl,
   clearSavedConfig,
   exportMemoryPack,
+  getWishIdFromUrl,
   importMemoryPack,
+  loadCloudWish,
   loadInitialConfig,
   resizeImageFile,
+  saveCloudWish,
   saveConfig,
 } from './utils/shareState.js';
 import { audioEngine } from './utils/audioEngine.js';
@@ -21,6 +24,9 @@ let activeTab = 'details';
 let activeMonthIndex = null;
 let midnightFinished = false;
 let toastTimer = null;
+let lastShareLink = '';
+let isSavingCloud = false;
+let shareErrorMsg = '';
 
 // Build DOM shell
 const app = document.querySelector('#app');
@@ -515,17 +521,36 @@ function renderDrawerContent() {
       });
     });
   } else if (activeTab === 'share') {
+    const photoCount = config.memories.filter((m) => Boolean(m.imageData)).length;
+    const waText = lastShareLink
+      ? encodeURIComponent(`Happy New Year ${config.year}! ✨ Maine tumhare liye ek special 3D floating island banaya hai ❤️\n${lastShareLink}`)
+      : '';
     body.innerHTML = `
-      <div class="share-box">
-        <h4>1. Copy Shareable Link 🔗</h4>
-        <p>Sends your names, year, captions, outfit colors, reply popup, and full love note right inside the URL — no server needed!</p>
+      <div class="share-box" style="border-color:rgba(255,212,119,0.45);background:rgba(255,212,119,0.08);">
+        <h4>1. Share Link WITH All Photos (${photoCount}/12) 💖</h4>
+        <p>Uploads your names, captions, love letter &amp; <strong>all ${photoCount} uploaded photos</strong> to cloud storage and creates a short link — anyone who opens it sees every single photo automatically!</p>
         <div class="share-actions">
-          <button id="copyLinkBtn" class="btn btn-primary btn-sm">Copy Wish Link</button>
+          <button id="createCloudLinkBtn" class="btn btn-primary btn-sm" ${isSavingCloud ? 'disabled' : ''}>
+            ${isSavingCloud ? 'Uploading photos...' : '🔗 Create Photo Share Link'}
+          </button>
+          ${lastShareLink ? `<a href="https://wa.me/?text=${waText}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm" style="text-decoration:none;">💬 Send on WhatsApp</a>` : ''}
         </div>
+        ${
+          lastShareLink
+            ? `<div style="margin-top:10px;">
+                 <input id="generatedLinkInput" type="text" readonly value="${escapeHtml(lastShareLink)}" style="width:100%;padding:8px 10px;border-radius:10px;border:1px solid rgba(255,212,119,0.45);background:rgba(0,0,0,0.3);color:#fff6e8;font-size:12px;" />
+               </div>`
+            : ''
+        }
+        ${
+          shareErrorMsg
+            ? `<p style="margin-top:10px;margin-bottom:0;color:#ffadc6;font-size:12px;">${escapeHtml(shareErrorMsg)}</p>`
+            : ''
+        }
       </div>
       <div class="share-box">
-        <h4>2. Share With All 12 Photos 📦</h4>
-        <p>Export a single Memory Pack file containing all your real photos & settings to send on WhatsApp. Your partner can import it in 1 tap!</p>
+        <h4>2. Offline Backup — Memory Pack (.json) 📦</h4>
+        <p>Works even without cloud storage! Exports all 12 photos &amp; settings into 1 file to send on WhatsApp. Receiver taps <strong>Import Pack</strong> to view every photo.</p>
         <div class="share-actions">
           <button id="exportPackBtn" class="btn btn-secondary btn-sm">Export Pack (.json)</button>
           <button id="importPackBtn" class="btn btn-secondary btn-sm">Import Pack</button>
@@ -533,8 +558,15 @@ function renderDrawerContent() {
         </div>
       </div>
       <div class="share-box">
-        <h4>3. Save Screenshot 📸</h4>
-        <p>Tip: Trigger <strong>12 AM</strong> first so the giant heart collage & fireworks appear, then click Save Snapshot!</p>
+        <h4>3. Quick Text-Only Link</h4>
+        <p>Copies names, captions, outfit colors &amp; love note inside the URL (does not include uploaded photos).</p>
+        <div class="share-actions">
+          <button id="copyLinkBtn" class="btn btn-secondary btn-sm">Copy Text Link</button>
+        </div>
+      </div>
+      <div class="share-box">
+        <h4>4. Save Screenshot 📸</h4>
+        <p>Tip: Trigger <strong>12 AM</strong> first so the giant heart collage &amp; fireworks appear, then click Save Snapshot!</p>
         <div class="share-actions">
           <button id="drawerSnapBtn" class="btn btn-secondary btn-sm">Save Snapshot</button>
         </div>
@@ -546,11 +578,42 @@ function renderDrawerContent() {
       </div>
     `;
 
+    el('createCloudLinkBtn').addEventListener('click', async () => {
+      if (isSavingCloud) return;
+      isSavingCloud = true;
+      shareErrorMsg = '';
+      renderDrawerContent();
+      try {
+        const result = await saveCloudWish(config);
+        lastShareLink = result.url;
+        try {
+          await navigator.clipboard.writeText(result.url);
+          showToast('Link with ALL photos copied! Send it on WhatsApp 💖');
+        } catch {
+          showToast('Photo link created! Copy it from the box below.');
+        }
+      } catch (err) {
+        if (err?.code === 'STORAGE_NOT_CONFIGURED') {
+          shareErrorMsg =
+            'Cloud storage abhi enable nahi hai. Vercel Dashboard → Storage → Create Blob Store enable karo, phir redeploy karo — uske baad har link mein saare photos automatically dikhenge!';
+        } else {
+          shareErrorMsg = err?.message || 'Upload failed. Please try again.';
+        }
+      } finally {
+        isSavingCloud = false;
+        renderDrawerContent();
+      }
+    });
+
+    el('generatedLinkInput')?.addEventListener('click', (e) => {
+      e.target.select();
+    });
+
     el('copyLinkBtn').addEventListener('click', async () => {
       const url = buildShareUrl(config);
       try {
         await navigator.clipboard.writeText(url);
-        showToast('Wish link copied! Send it to your love 💌');
+        showToast('Text-only wish link copied! 💌');
       } catch {
         window.prompt('Copy this link:', url);
       }
@@ -710,3 +773,20 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
 // Initial render
 renderBrandText();
 renderSubBar();
+
+// Auto-load shared wish WITH all uploaded photos if ?id=... is in the URL!
+const sharedWishId = getWishIdFromUrl();
+if (sharedWishId) {
+  showToast('Loading your special memories... ✨');
+  loadCloudWish(sharedWishId)
+    .then((loaded) => {
+      config = loaded;
+      renderBrandText();
+      scene.updateConfig(config);
+      if (el('drawer').classList.contains('open')) renderDrawerContent();
+      showToast(`Loaded ${config.partner1} ♥ ${config.partner2}'s wish with photos! 💖`);
+    })
+    .catch(() => {
+      showToast('Could not load shared wish link.');
+    });
+}

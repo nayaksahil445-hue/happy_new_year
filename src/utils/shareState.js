@@ -2,6 +2,11 @@ import { DEFAULT_CONFIG, MONTHS } from '../config/defaults';
 
 const STORAGE_KEY = 'newyear_island_config_v1';
 
+function getWishApiUrl() {
+  const custom = import.meta.env?.VITE_WISH_API_URL;
+  return typeof custom === 'string' && custom.trim() ? custom.trim().replace(/\/+$/, '') : '/api/wish';
+}
+
 function toBase64Utf8(str) {
   const bytes = new TextEncoder().encode(str);
   let binary = '';
@@ -22,7 +27,7 @@ function fromBase64Utf8(b64) {
   return new TextDecoder().decode(bytes);
 }
 
-function normalizeConfig(raw) {
+export function normalizeConfig(raw) {
   const merged = {
     ...DEFAULT_CONFIG,
     ...(raw && typeof raw === 'object' ? raw : {}),
@@ -41,6 +46,52 @@ function normalizeConfig(raw) {
   });
 
   return merged;
+}
+
+export function getWishIdFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('id');
+    return id && /^[a-zA-Z0-9_-]{6,24}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCloudWish(config) {
+  const apiUrl = getWishApiUrl();
+  const resp = await fetch(apiUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(config),
+  });
+
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch {
+    data = null;
+  }
+
+  if (!resp.ok) {
+    const err = new Error(data?.error || 'Could not save shareable wish link');
+    err.code = data?.code || (resp.status === 404 ? 'STORAGE_NOT_CONFIGURED' : 'UPLOAD_FAILED');
+    throw err;
+  }
+
+  const base = `${window.location.origin}${window.location.pathname}`;
+  const shareUrl = `${base}?id=${encodeURIComponent(data.id)}`;
+  return { id: data.id, url: shareUrl };
+}
+
+export async function loadCloudWish(id) {
+  const apiUrl = getWishApiUrl();
+  const resp = await fetch(`${apiUrl}?id=${encodeURIComponent(id)}`);
+  if (!resp.ok) {
+    throw new Error('Wish link not found or expired');
+  }
+  const data = await resp.json();
+  return normalizeConfig(data);
 }
 
 export function loadInitialConfig() {
@@ -109,8 +160,8 @@ export function saveConfig(config) {
 export function clearSavedConfig() {
   try {
     localStorage.removeItem(STORAGE_KEY);
-    if (window.location.hash.startsWith('#wish=')) {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    if (window.location.hash.startsWith('#wish=') || window.location.search.includes('id=')) {
+      window.history.replaceState(null, '', window.location.pathname);
     }
   } catch {
     // ignore
@@ -132,11 +183,11 @@ export function buildShareUrl(config) {
     cap: config.memories.map((m) => m.caption),
   };
   const encoded = toBase64Utf8(JSON.stringify(payload));
-  const base = window.location.href.split('#')[0];
+  const base = `${window.location.origin}${window.location.pathname}`;
   return `${base}#wish=${encoded}`;
 }
 
-export function resizeImageFile(file, maxSize = 560, quality = 0.82) {
+export function resizeImageFile(file, maxSize = 480, quality = 0.78) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Could not read image'));

@@ -4,6 +4,32 @@ import { get, list, put } from '@vercel/blob';
 const ID_REGEX = /^[a-zA-Z0-9_-]{6,24}$/;
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MB limit (comfortably fits 12 compressed photos)
 
+export function getBlobAuthOptions() {
+  // 1. Exact standard token
+  if (process.env.BLOB_READ_WRITE_TOKEN) {
+    return { token: process.env.BLOB_READ_WRITE_TOKEN };
+  }
+
+  // 2. Custom-prefixed read-write token (e.g. BLOB_READ_WRITE_TOKEN_READ_WRITE_TOKEN)
+  for (const [key, val] of Object.entries(process.env)) {
+    if (key.endsWith('_READ_WRITE_TOKEN') && val) {
+      return { token: val };
+    }
+  }
+
+  // 3. New Vercel Blob OIDC / storeId connection (e.g. BLOB_READ_WRITE_TOKEN_STORE_ID or BLOB_STORE_ID)
+  const storeId =
+    process.env.BLOB_READ_WRITE_TOKEN_STORE_ID ||
+    process.env.BLOB_STORE_ID ||
+    Object.entries(process.env).find(([k, v]) => k.endsWith('_STORE_ID') && v)?.[1];
+
+  if (storeId) {
+    return { storeId };
+  }
+
+  return null;
+}
+
 function setCors(res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -74,7 +100,8 @@ export default async function handler(req, res) {
     return;
   }
 
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  const blobAuth = getBlobAuthOptions();
+  if (!blobAuth) {
     sendJson(res, 503, {
       error: 'Cloud photo storage is not configured yet. Enable Vercel Blob in Storage settings to share links with photos.',
       code: 'STORAGE_NOT_CONFIGURED',
@@ -100,6 +127,7 @@ export default async function handler(req, res) {
         addRandomSuffix: false,
         contentType: 'application/json',
         allowOverwrite: false,
+        ...blobAuth,
       });
 
       sendJson(res, 200, { id });
@@ -126,7 +154,7 @@ export default async function handler(req, res) {
       const pathname = `wishes/${id}.json`;
 
       if (access === 'private') {
-        const result = await get(pathname, { access: 'private' });
+        const result = await get(pathname, { access: 'private', ...blobAuth });
         if (!result || result.statusCode !== 200) {
           sendJson(res, 404, { error: 'Wish not found' });
           return;
@@ -136,7 +164,7 @@ export default async function handler(req, res) {
         return;
       }
 
-      const { blobs } = await list({ prefix: pathname, limit: 1 });
+      const { blobs } = await list({ prefix: pathname, limit: 1, ...blobAuth });
       const blob = blobs.find((b) => b.pathname === pathname);
       if (!blob) {
         sendJson(res, 404, { error: 'Wish not found' });

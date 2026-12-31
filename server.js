@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
-import wishHandler from './api/wish.js';
+import wishHandler, { getBlobAuthOptions } from './api/wish.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, 'dist');
@@ -131,7 +131,7 @@ const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
   if (urlObj.pathname === '/api/wish') {
-    if (process.env.BLOB_READ_WRITE_TOKEN) {
+    if (getBlobAuthOptions()) {
       await wishHandler(req, res);
     } else {
       await handleLocalWish(req, res, urlObj);

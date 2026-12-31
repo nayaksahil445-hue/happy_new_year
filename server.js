@@ -4,10 +4,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import wishHandler, { getBlobAuthOptions } from './api/wish.js';
+import songHandler from './api/song.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, 'dist');
 const DATA_DIR = process.env.WISH_DATA_DIR || path.join(__dirname, 'data', 'wishes');
+const SONGS_DIR = path.join(path.dirname(DATA_DIR), 'songs');
 const PORT = Number(process.env.PORT) || 3000;
 const ID_REGEX = /^[a-zA-Z0-9_-]{6,24}$/;
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -36,6 +38,13 @@ function sendJson(res, status, data) {
 function sanitizeConfig(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const memories = Array.isArray(raw.memories) ? raw.memories.slice(0, 12) : [];
+  const songUrl =
+    typeof raw.songUrl === 'string' &&
+    (raw.songUrl.startsWith('https://') || raw.songUrl.startsWith('/api/song?id='))
+      ? raw.songUrl.slice(0, 500)
+      : null;
+  const songName = typeof raw.songName === 'string' ? raw.songName.slice(0, 80) : null;
+
   return {
     partner1: typeof raw.partner1 === 'string' ? raw.partner1.slice(0, 24) : 'Meera',
     partner2: typeof raw.partner2 === 'string' ? raw.partner2.slice(0, 24) : 'Aarav',
@@ -48,6 +57,8 @@ function sanitizeConfig(raw) {
     girlDressColor: typeof raw.girlDressColor === 'string' ? raw.girlDressColor.slice(0, 20) : '#ff7fa5',
     showCat: typeof raw.showCat === 'boolean' ? raw.showCat : true,
     defaultScene: raw.defaultScene === 'night' ? 'night' : 'sunset',
+    songUrl,
+    songName,
     memories: memories.map((m) => ({
       month: typeof m?.month === 'string' ? m.month.slice(0, 8) : '',
       caption: typeof m?.caption === 'string' ? m.caption.slice(0, 40) : '',
@@ -127,6 +138,55 @@ async function handleLocalWish(req, res, urlObj) {
   sendJson(res, 405, { error: 'Method not allowed' });
 }
 
+async function handleLocalSong(req, res, urlObj) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.end();
+    return;
+  }
+  fs.mkdirSync(SONGS_DIR, { recursive: true });
+  if (req.method === 'POST') {
+    try {
+      const name = String(urlObj.searchParams.get('name') || 'song.mp3').slice(0, 80);
+      const extMatch = name.toLowerCase().match(/\.(mp3|m4a|aac|ogg|wav|webm)$/);
+      const ext = extMatch ? extMatch[0] : '.mp3';
+      const chunks = [];
+      let total = 0;
+      for await (const chunk of req) {
+        total += chunk.length;
+        if (total > 4.2 * 1024 * 1024) {
+          sendJson(res, 413, { error: 'Song is larger than 4 MB.' });
+          return;
+        }
+        chunks.push(chunk);
+      }
+      const id = `${crypto.randomBytes(6).toString('base64url')}${ext}`;
+      fs.writeFileSync(path.join(SONGS_DIR, id), Buffer.concat(chunks));
+      sendJson(res, 200, { url: `/api/song?id=${encodeURIComponent(id)}`, name });
+    } catch (err) {
+      sendJson(res, 500, { error: err?.message || 'Failed to save song' });
+    }
+    return;
+  }
+  if (req.method === 'GET') {
+    const id = path.basename(urlObj.searchParams.get('id') || '');
+    const filePath = path.join(SONGS_DIR, id);
+    if (!id || !fs.existsSync(filePath)) {
+      sendJson(res, 404, { error: 'Song not found' });
+      return;
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    const mimeMap = { '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.aac': 'audio/aac', '.webm': 'audio/webm' };
+    res.setHeader('Content-Type', mimeMap[ext] || 'audio/mpeg');
+    fs.createReadStream(filePath).pipe(res);
+    return;
+  }
+  sendJson(res, 405, { error: 'Method not allowed' });
+}
+
 const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
@@ -135,6 +195,15 @@ const server = http.createServer(async (req, res) => {
       await wishHandler(req, res);
     } else {
       await handleLocalWish(req, res, urlObj);
+    }
+    return;
+  }
+
+  if (urlObj.pathname === '/api/song') {
+    if (getBlobAuthOptions()) {
+      await songHandler(req, res);
+    } else {
+      await handleLocalSong(req, res, urlObj);
     }
     return;
   }

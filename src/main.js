@@ -11,6 +11,7 @@ import {
   resizeImageFile,
   saveCloudWish,
   saveConfig,
+  uploadSongFile,
 } from './utils/shareState.js';
 import { audioEngine } from './utils/audioEngine.js';
 import { IslandScene } from './three/islandScene.js';
@@ -26,6 +27,7 @@ let midnightFinished = false;
 let toastTimer = null;
 let lastShareLink = '';
 let isSavingCloud = false;
+let isUploadingSong = false;
 let shareErrorMsg = '';
 
 // Build DOM shell
@@ -393,9 +395,15 @@ function renderDrawerContent() {
       </label>
       <div class="share-box">
         <h4>Background Music 🎵</h4>
-        <p>Using gentle built-in music box melody, or upload your own special song (MP3/WAV)!</p>
+        <p>${
+          config.songUrl
+            ? `Active song: <strong>${escapeHtml(config.songName || 'Custom song')}</strong> — yeh link open karne wale ko bhi sunai dega! ✅`
+            : 'Using gentle built-in music box melody, or upload an MP3/M4A song (max 4 MB) so your partner hears it too!'
+        }</p>
         <div class="share-actions">
-          <button id="uploadSongBtn" class="btn btn-secondary btn-sm">Upload Song</button>
+          <button id="uploadSongBtn" class="btn btn-secondary btn-sm" ${isUploadingSong ? 'disabled' : ''}>
+            ${isUploadingSong ? 'Uploading song...' : '🎵 Upload Song (Max 4 MB)'}
+          </button>
           <button id="resetSongBtn" class="btn btn-secondary btn-sm">Use Music Box</button>
           <input id="songFileInput" class="file-input-hidden" type="file" accept="audio/*" />
         </div>
@@ -436,15 +444,30 @@ function renderDrawerContent() {
     });
 
     el('uploadSongBtn').addEventListener('click', () => el('songFileInput').click());
-    el('songFileInput').addEventListener('change', (e) => {
+    el('songFileInput').addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
       audioEngine.loadCustomTrack(file);
       if (!entered) audioEngine.startMusic();
-      showToast(`Playing "${file.name}" 🎵`);
+      isUploadingSong = true;
+      renderDrawerContent();
+      try {
+        const uploaded = await uploadSongFile(file);
+        config = { ...config, songUrl: uploaded.url, songName: uploaded.name };
+        applyConfigUpdate();
+        showToast(`"${uploaded.name}" uploaded — link mein bhi sunai dega! 🎵`);
+      } catch (err) {
+        showToast(err?.message || 'Song sirf local play ho raha hai (upload failed)');
+      } finally {
+        isUploadingSong = false;
+        renderDrawerContent();
+      }
     });
     el('resetSongBtn').addEventListener('click', () => {
       audioEngine.clearCustomTrack();
+      config = { ...config, songUrl: null, songName: null };
+      applyConfigUpdate();
+      renderDrawerContent();
       showToast('Switched back to built-in music box ✨');
     });
   } else if (activeTab === 'photos') {
@@ -527,8 +550,8 @@ function renderDrawerContent() {
       : '';
     body.innerHTML = `
       <div class="share-box" style="border-color:rgba(255,212,119,0.45);background:rgba(255,212,119,0.08);">
-        <h4>1. Share Link WITH All Photos (${photoCount}/12) 💖</h4>
-        <p>Uploads your names, captions, love letter &amp; <strong>all ${photoCount} uploaded photos</strong> to cloud storage and creates a short link — anyone who opens it sees every single photo automatically!</p>
+        <h4>1. Share Link WITH Photos &amp; Song (${photoCount}/12${config.songUrl ? ' + 🎵' : ''}) 💖</h4>
+        <p>Uploads your names, captions, love letter, <strong>all ${photoCount} uploaded photos</strong>${config.songUrl ? `, and your song (<strong>${escapeHtml(config.songName || 'custom')}</strong>)` : ''} into a short link — anyone who opens it sees every photo and hears your song automatically!</p>
         <div class="share-actions">
           <button id="createCloudLinkBtn" class="btn btn-primary btn-sm" ${isSavingCloud ? 'disabled' : ''}>
             ${isSavingCloud ? 'Uploading photos...' : '🔗 Create Photo Share Link'}
@@ -774,7 +797,12 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
 renderBrandText();
 renderSubBar();
 
-// Auto-load shared wish WITH all uploaded photos if ?id=... is in the URL!
+// Pre-load saved custom song URL if already persisted locally
+if (config.songUrl) {
+  audioEngine.loadCustomTrackUrl(config.songUrl);
+}
+
+// Auto-load shared wish WITH all uploaded photos AND song if ?id=... is in the URL!
 const sharedWishId = getWishIdFromUrl();
 if (sharedWishId) {
   showToast('Loading your special memories... ✨');
@@ -783,8 +811,15 @@ if (sharedWishId) {
       config = loaded;
       renderBrandText();
       scene.updateConfig(config);
+      if (config.songUrl) {
+        audioEngine.loadCustomTrackUrl(config.songUrl);
+      }
       if (el('drawer').classList.contains('open')) renderDrawerContent();
-      showToast(`Loaded ${config.partner1} ♥ ${config.partner2}'s wish with photos! 💖`);
+      showToast(
+        config.songUrl
+          ? `Loaded ${config.partner1} ♥ ${config.partner2}'s photos & song! 🎵💖`
+          : `Loaded ${config.partner1} ♥ ${config.partner2}'s wish with photos! 💖`
+      );
     })
     .catch(() => {
       showToast('Could not load shared wish link.');

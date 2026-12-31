@@ -57,6 +57,14 @@ function sanitizeConfig(raw) {
         : null,
   }));
 
+  const songUrl =
+    typeof raw.songUrl === 'string' &&
+    (raw.songUrl.startsWith('https://') || raw.songUrl.startsWith('/api/song?id='))
+      ? raw.songUrl.slice(0, 500)
+      : null;
+  const songName =
+    typeof raw.songName === 'string' ? raw.songName.slice(0, 80) : null;
+
   return {
     partner1: typeof raw.partner1 === 'string' ? raw.partner1.slice(0, 24) : 'Meera',
     partner2: typeof raw.partner2 === 'string' ? raw.partner2.slice(0, 24) : 'Aarav',
@@ -69,6 +77,8 @@ function sanitizeConfig(raw) {
     girlDressColor: typeof raw.girlDressColor === 'string' ? raw.girlDressColor.slice(0, 20) : '#ff7fa5',
     showCat: typeof raw.showCat === 'boolean' ? raw.showCat : true,
     defaultScene: raw.defaultScene === 'night' ? 'night' : 'sunset',
+    songUrl,
+    songName,
     memories: cleanMemories,
     savedAt: new Date().toISOString(),
   };

@@ -51,13 +51,34 @@ class AudioEngine {
       this.customAudio.pause();
       this.customAudio = null;
     }
-    if (this.customUrl) {
+    if (this.customUrl && this.customUrl.startsWith('blob:')) {
       URL.revokeObjectURL(this.customUrl);
     }
     this.customUrl = URL.createObjectURL(file);
     this.customAudio = new Audio(this.customUrl);
     this.customAudio.loop = true;
-    this.customAudio.volume = 0.5;
+    this.customAudio.volume = 0.55;
+    this.customAudio.muted = this.muted;
+    this.stopSynthLoop();
+    if (this.isPlayingMusic) {
+      this.customAudio.play().catch(() => {});
+    }
+  }
+
+  loadCustomTrackUrl(url) {
+    if (!url) return;
+    if (this.customAudio && this.customUrl === url) return;
+    if (this.customAudio) {
+      this.customAudio.pause();
+      this.customAudio = null;
+    }
+    if (this.customUrl && this.customUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(this.customUrl);
+    }
+    this.customUrl = url;
+    this.customAudio = new Audio(url);
+    this.customAudio.loop = true;
+    this.customAudio.volume = 0.55;
     this.customAudio.muted = this.muted;
     this.stopSynthLoop();
     if (this.isPlayingMusic) {
@@ -70,10 +91,10 @@ class AudioEngine {
       this.customAudio.pause();
       this.customAudio = null;
     }
-    if (this.customUrl) {
+    if (this.customUrl && this.customUrl.startsWith('blob:')) {
       URL.revokeObjectURL(this.customUrl);
-      this.customUrl = null;
     }
+    this.customUrl = null;
     if (this.isPlayingMusic) {
       this.startSynthLoop();
     }

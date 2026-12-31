@@ -7,6 +7,36 @@ function getWishApiUrl() {
   return typeof custom === 'string' && custom.trim() ? custom.trim().replace(/\/+$/, '') : '/api/wish';
 }
 
+function getSongApiUrl() {
+  const wishUrl = getWishApiUrl();
+  if (wishUrl.endsWith('/api/wish')) {
+    return `${wishUrl.slice(0, -9)}/api/song`;
+  }
+  return '/api/song';
+}
+
+export async function uploadSongFile(file) {
+  if (file.size > 4.2 * 1024 * 1024) {
+    throw new Error('Song 4 MB se chhota rakho (e.g. 1–3 min MP3 clip).');
+  }
+  const url = `${getSongApiUrl()}?name=${encodeURIComponent(file.name)}`;
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': file.type || 'audio/mpeg' },
+    body: file,
+  });
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch {
+    data = null;
+  }
+  if (!resp.ok) {
+    throw new Error(data?.error || 'Could not upload song');
+  }
+  return data; // { url, name }
+}
+
 function toBase64Utf8(str) {
   const bytes = new TextEncoder().encode(str);
   let binary = '';
@@ -32,6 +62,13 @@ export function normalizeConfig(raw) {
     ...DEFAULT_CONFIG,
     ...(raw && typeof raw === 'object' ? raw : {}),
   };
+
+  merged.songUrl =
+    typeof raw?.songUrl === 'string' &&
+    (raw.songUrl.startsWith('https://') || raw.songUrl.startsWith('/api/song?id='))
+      ? raw.songUrl
+      : null;
+  merged.songName = typeof raw?.songName === 'string' ? raw.songName : null;
 
   const incomingMemories = Array.isArray(raw?.memories) ? raw.memories : [];
   merged.memories = MONTHS.map((month, idx) => {

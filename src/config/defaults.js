@@ -19,6 +19,8 @@ export const DEFAULT_CONFIG = {
   girlPantsColor: '#1f2937',
   showCat: true,
   defaultScene: 'sunset', // 'sunset' | 'night'
+  songUrl: null,
+  songName: null,
   memories: [
     { month: 'JAN', caption: 'Shimla trip', theme: 'snow', imageData: null },
     { month: 'FEB', caption: 'Valentine evening', theme: 'valentine', imageData: null },
